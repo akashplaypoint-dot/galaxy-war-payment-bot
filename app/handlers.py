@@ -8,6 +8,8 @@ import unicodedata
 from collections import OrderedDict, deque
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_DOWN
+from pathlib import PurePosixPath
+from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 from aiogram import BaseMiddleware, Router, F
@@ -29,6 +31,9 @@ USDT_NETWORKS = {
     "Avalanche C-Chain", "Solana", "Polygon", "Arbitrum One",
     "Optimism", "TON", "Celo", "Kava",
 }
+_MEDIA_URL_RE = re.compile(r"https?://[^\s<>]+", re.IGNORECASE)
+_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+_VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".webm", ".avi"}
 
 
 def esc(value):
@@ -37,6 +42,26 @@ def esc(value):
 
 def taka(value):
     return f"৳{Decimal(str(value)):,.2f}"
+
+
+def broadcast_url_kind(url):
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return None
+    suffix = PurePosixPath(parsed.path.lower()).suffix
+    if suffix in _IMAGE_EXTENSIONS:
+        return "photo"
+    if suffix in _VIDEO_EXTENSIONS:
+        return "video"
+    return None
+
+
+def broadcast_audit_text(kind, media, body):
+    if kind == "text":
+        return body
+    if isinstance(media, str) and media.startswith(("http://", "https://")):
+        media = urlparse(media)._replace(query="", fragment="").geturl()
+    return f"[{kind}] {media}\n{body}".strip()
 
 
 def dhaka_time(value=None):
@@ -947,19 +972,53 @@ def setup(db, settings, google, fx):
     @router.message(Command("broadcast"))
     async def broadcast_start(message: Message, state: FSMContext):
         if not is_admin(message, settings): return
-        await state.set_state(BroadcastFlow.message); await message.answer("Send the broadcast text, or /cancel to stop.")
+        await state.set_state(BroadcastFlow.message); await message.answer("Send broadcast text, an image/video URL, or upload a photo/video with an optional caption.\n\nSupported URL examples:\n<code>https://example.com/banner.jpg</code>\n<code>https://example.com/video.mp4</code>\n\nSend /cancel to stop.")
 
     @router.message(BroadcastFlow.message)
     async def broadcast_send(message: Message, state: FSMContext):
         if not is_admin(message, settings): return
-        text = (message.text or "").strip(); sent = failed = 0
-        if not text:
-            await message.answer("Please send a non-empty text broadcast or /cancel.")
+        text = (message.text or "").strip()
+        caption = (message.caption or "").strip()
+        kind = "text"; media = None; body = text or caption
+        if message.photo:
+            kind, media, body = "photo", message.photo[-1].file_id, caption
+        elif message.video:
+            kind, media, body = "video", message.video.file_id, caption
+        else:
+            urls = _MEDIA_URL_RE.findall(text)
+            if len(urls) == 1:
+                raw_url = urls[0]
+                url = raw_url.rstrip(".,!?)]}")
+                detected_kind = broadcast_url_kind(url)
+                if detected_kind:
+                    kind = detected_kind
+                    media = url
+                    body = text.replace(raw_url, "").strip()
+                elif text.strip() == raw_url:
+                    await message.answer("এই URL-এর file type বোঝা যাচ্ছে না। URL-এর শেষে .jpg, .png, .webp, .mp4, .mov বা .webm extension দিন।")
+                    return
+            elif len(urls) > 1:
+                await message.answer("একটি broadcast-এ একসঙ্গে শুধু একটি image/video URL দিন।")
+                return
+        if kind == "text" and not body:
+            await message.answer("Please send non-empty text, an image/video URL, or upload a photo/video.")
             return
+        if kind != "text" and len(body) > 1024:
+            await message.answer("Media caption সর্বোচ্চ 1024 characters হতে পারে।")
+            return
+        sent = failed = 0
         for user_id in db.all_active_user_ids():
-            try: await message.bot.send_message(user_id, text, parse_mode=None); sent += 1; await asyncio.sleep(0.05)
+            try:
+                if kind == "photo":
+                    await message.bot.send_photo(user_id, media, caption=body or None, parse_mode=None)
+                elif kind == "video":
+                    await message.bot.send_video(user_id, media, caption=body or None, parse_mode=None)
+                else:
+                    await message.bot.send_message(user_id, body, parse_mode=None)
+                sent += 1; await asyncio.sleep(0.05)
             except Exception: failed += 1
-        broadcast_id = db.record_broadcast(settings.admin_id, text, sent, failed); await message.answer(f"Broadcast #{broadcast_id} complete. Sent: {sent}, failed: {failed}"); await state.clear()
+        record_text = broadcast_audit_text(kind, media, body)
+        broadcast_id = db.record_broadcast(settings.admin_id, record_text, sent, failed); await message.answer(f"Broadcast #{broadcast_id} complete. Sent: {sent}, failed: {failed}"); await state.clear()
 
     @router.message(Command("reconcile"))
     async def reconcile(message: Message):

@@ -8,7 +8,7 @@ import pytest
 
 from app.db import Database
 from app.config import _decimal_env
-from app.handlers import calculate_reward_bdt, valid_destination, mask_details
+from app.handlers import broadcast_url_kind, calculate_reward_bdt, valid_destination, mask_details
 from app.keyboards import main_menu, wallet_menu, methods
 from app.services.google_play import GooglePlayClient
 from app.services.fx import FXService
@@ -29,6 +29,37 @@ def payload(order_id="GPA.1", reward="700.00", usd="10.00", purchase_usd="10.00"
         "fx_source": "test", "fx_fetched_at": "2026-01-01T00:00:00+00:00", "reward_bdt": reward,
         "google_state": "PROCESSED", "raw_response": json.dumps({"state": "PROCESSED"}),
     }
+
+
+@pytest.mark.parametrize("url", [
+    "https://cdn.example.com/banner.jpg",
+    "https://cdn.example.com/banner.png?token=abc",
+    "http://images.example.com/photo.webp",
+])
+def test_broadcast_image_url_kind(url):
+    assert broadcast_url_kind(url) == "photo"
+
+
+@pytest.mark.parametrize("url", [
+    "https://cdn.example.com/launch.mp4",
+    "https://cdn.example.com/launch.webm?token=abc",
+    "http://videos.example.com/clip.mov",
+])
+def test_broadcast_video_url_kind(url):
+    assert broadcast_url_kind(url) == "video"
+
+
+@pytest.mark.parametrize("url", [
+    "ftp://cdn.example.com/banner.jpg",
+    "https://cdn.example.com/banner.txt",
+    "not-a-url",
+])
+def test_broadcast_rejects_invalid_or_unsupported_url(url):
+    assert broadcast_url_kind(url) is None
+
+
+def test_broadcast_plain_text_is_not_media_url():
+    assert broadcast_url_kind("This is a normal broadcast") is None
 
 
 def test_navigation_menus_are_section_specific():
