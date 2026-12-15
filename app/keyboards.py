@@ -11,7 +11,7 @@ def main_menu():
         [KeyboardButton(text="👛 Wallet & History"), KeyboardButton(text="💸 Withdraw")],
         [KeyboardButton(text="💳 Payment Accounts"), KeyboardButton(text="👥 Refer & Earn")],
         [KeyboardButton(text="🏪 Reseller"), KeyboardButton(text="💬 Support")],
-        [KeyboardButton(text="📱 App Link")],
+        [KeyboardButton(text="📱 App Link"), KeyboardButton(text="🎟️ Coupon Rate")],
     ], resize_keyboard=True)
 
 

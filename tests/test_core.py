@@ -8,7 +8,7 @@ import pytest
 
 from app.db import Database
 from app.config import _decimal_env
-from app.handlers import broadcast_url_kind, calculate_reward_bdt, valid_destination, mask_details
+from app.handlers import broadcast_url_kind, calculate_reward_bdt, coupon_rate_for_user, valid_destination, mask_details
 from app.keyboards import main_menu, wallet_menu, methods
 from app.services.google_play import GooglePlayClient
 from app.services.fx import FXService
@@ -68,11 +68,27 @@ def test_navigation_menus_are_section_specific():
     payment_methods = {button.text for row in methods().keyboard for button in row}
     assert "👛 Wallet & History" in home
     assert "👥 Refer & Earn" in home
+    assert "🎟️ Coupon Rate" in home
     assert "💰 My Balance" not in home
     assert "💰 My Balance" in wallet
     assert "🏠 Main Menu" in wallet
     assert "👥 Refer & Earn" not in wallet
     assert payment_methods == {"bKash", "Nagad", "Rocket", "CellFin", "USDT", "Cancel"}
+
+
+def test_coupon_rate_uses_live_global_setting():
+    class FakeDB:
+        def get_setting(self, key, default):
+            assert key == "reward_bdt_per_usd"
+            return "70"
+
+        def reward_rate_for_user(self, user_id, default_rate):
+            assert user_id == 123
+            assert default_rate == Decimal("70")
+            return default_rate
+
+    settings = SimpleNamespace(reward_bdt_per_usd=60)
+    assert coupon_rate_for_user(FakeDB(), settings, 123) == Decimal("70")
 
 
 def test_credit_and_duplicate_are_atomic(db):

@@ -98,6 +98,11 @@ def calculate_reward_bdt(usd_amount, bdt_per_usd):
     return (amount * Decimal(str(bdt_per_usd))).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
 
 
+def coupon_rate_for_user(db, settings, user_id):
+    global_rate = Decimal(str(db.get_setting("reward_bdt_per_usd", settings.reward_bdt_per_usd)))
+    return db.reward_rate_for_user(user_id, global_rate)
+
+
 def is_admin(message, settings):
     return (message.chat.type == "private" and message.from_user
             and message.from_user.id == settings.admin_id)
@@ -383,6 +388,12 @@ def setup(db, settings, google, fx):
     async def privacy_cmd(message: Message):
         await message.answer("🔒 <b>PRIVACY</b>\n\nThe service stores your Telegram ID/name, order verification records, wallet and transaction history, referral attribution, payout destination, and payment-proof reference to operate the service. Admins may review account and transaction information. Payout details are stored in the service database and are not advertised as encrypted. Do not send a PIN, OTP, banking/Google password, or Google Play purchase token. Contact support for account-data questions.", reply_markup=home_only())
 
+    @router.message(F.text.in_({"🎟️ Coupon Rate", "Coupon Rate"}))
+    async def coupon_rate(message: Message):
+        db.ensure_user(message.from_user)
+        rate = coupon_rate_for_user(db, settings, message.from_user.id)
+        await message.answer(f"🎟️ <b>COUPON RATE UPDATE</b>\n\nCurrent coupon rate: <b>{rate:,.2f} BDT per USD</b>\n\nThis rate applies to future verified Google Play orders. Submit your GPA Order ID to check your purchase.", reply_markup=home_only())
+
     @router.message(Command("cancel"))
     async def cancel(message: Message, state: FSMContext):
         await state.clear(); await message.answer("The current request has been cancelled.", reply_markup=main_menu())
@@ -390,7 +401,8 @@ def setup(db, settings, google, fx):
     @router.message(F.text.in_({"📤 Submit GPA Order", "Submit GPA Order"}))
     async def submit(message: Message, state: FSMContext):
         db.ensure_user(message.from_user); await state.set_state(OrderFlow.order_id)
-        await message.answer("📤 <b>Submit Your Google Play Order</b>\n\nPlease send your complete Google Play GPA Order ID.\n\nExample: <code>GPA.1234-5678-9012-34567</code>\n\nEach order can only be submitted once. Send /cancel to stop.", reply_markup=ReplyKeyboardRemove())
+        rate = coupon_rate_for_user(db, settings, message.from_user.id)
+        await message.answer(f"📤 <b>Submit Your Google Play Order</b>\n\nCurrent coupon rate: <b>{rate:,.2f} BDT per USD</b>\n\nPlease send your complete Google Play GPA Order ID.\n\nExample: <code>GPA.1234-5678-9012-34567</code>\n\nEach order can only be submitted once. Send /cancel to stop.", reply_markup=ReplyKeyboardRemove())
 
     @router.message(F.text == "📱 App Link")
     async def app_link(message: Message):
