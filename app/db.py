@@ -10,7 +10,7 @@ from pathlib import Path
 
 MONEY = Decimal("0.01")
 REFERRAL_QUALIFY_USD = Decimal("10.00")
-REFERRAL_REWARD_BDT = Decimal("10.00")
+REFERRAL_REWARD_BDT_PER_USD = Decimal("1.00")
 
 
 class Database:
@@ -124,6 +124,8 @@ class Database:
                 c.execute("ALTER TABLE orders ADD COLUMN reward_rate_bdt TEXT")
             if "purchase_usd_amount" not in order_columns:
                 c.execute("ALTER TABLE orders ADD COLUMN purchase_usd_amount TEXT NOT NULL DEFAULT '0.00'")
+            # Legacy pending referrals used a default reward placeholder of ৳10 but had not been paid.
+            c.execute("UPDATE referrals SET reward_bdt='0.00' WHERE status='pending'")
 
     @staticmethod
     def _money(value) -> Decimal:
@@ -146,7 +148,7 @@ class Database:
             users = c.execute("SELECT COUNT(*) FROM users WHERE telegram_id IN (?,?)", (referrer_id, referred_user_id)).fetchone()[0]
             if users != 2:
                 return False
-            cur = c.execute("INSERT OR IGNORE INTO referrals(referrer_id,referred_user_id) VALUES(?,?)", (referrer_id, referred_user_id))
+            cur = c.execute("INSERT OR IGNORE INTO referrals(referrer_id,referred_user_id,reward_bdt) VALUES(?,?,?)", (referrer_id, referred_user_id, "0.00"))
             return cur.rowcount == 1
 
     def referral_summary(self, referrer_id):
@@ -154,9 +156,16 @@ class Database:
             row = c.execute("""SELECT COUNT(*) total,
                 COALESCE(SUM(CASE WHEN status='qualified' THEN 1 ELSE 0 END),0) qualified,
                 COALESCE(SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END),0) pending,
-                COALESCE(SUM(CASE WHEN status='qualified' THEN CAST(reward_bdt AS REAL) ELSE 0 END),0) earned_bdt
+                COALESCE(SUM(CAST(qualified_usd AS REAL)),0) qualified_usd,
+                COALESCE(SUM(CAST(reward_bdt AS REAL)),0) earned_bdt
                 FROM referrals WHERE referrer_id=?""", (referrer_id,)).fetchone()
             return dict(row)
+
+    def referral_members(self, referrer_id, limit=50):
+        with self.connect() as c:
+            return c.execute("""SELECT r.*, u.username, u.first_name, u.joined_at
+                FROM referrals r JOIN users u ON u.telegram_id=r.referred_user_id
+                WHERE r.referrer_id=? ORDER BY r.created_at DESC LIMIT ?""", (referrer_id, limit)).fetchall()
 
     def wallet(self, uid):
         with self.connect() as c:
@@ -208,25 +217,24 @@ class Database:
             if debt_offset:
                 c.execute("INSERT INTO ledger(user_id,order_id,entry_type,amount_bdt,note,idempotency_key) VALUES(?,?,?,?,?,?)", (d["user_id"], d["gpa_order_id"], "chargeback_offset", str(-debt_offset), "Order reward applied to prior refunded/charged-back balance", "debt-offset:" + d["gpa_order_id"]))
             referral_reward = None
-            referral = c.execute("SELECT * FROM referrals WHERE referred_user_id=? AND status='pending'", (d["user_id"],)).fetchone()
+            referral = c.execute("SELECT * FROM referrals WHERE referred_user_id=?", (d["user_id"],)).fetchone()
             if referral:
                 qualifying_total = Decimal(referral["qualified_usd"]) + purchase_usd
-                c.execute("UPDATE referrals SET qualified_usd=? WHERE id=?", (str(qualifying_total), referral["id"]))
-                if qualifying_total >= REFERRAL_QUALIFY_USD:
+                bonus = self._money(purchase_usd * REFERRAL_REWARD_BDT_PER_USD)
+                c.execute("UPDATE referrals SET qualified_usd=?, status=?, reward_bdt=CAST(reward_bdt AS REAL)+?, qualified_at=COALESCE(qualified_at, CURRENT_TIMESTAMP) WHERE id=?", (str(qualifying_total), "qualified" if bonus > 0 else referral["status"], str(bonus), referral["id"]))
+                if bonus > 0:
                     referrer_wallet = c.execute("SELECT * FROM wallets WHERE user_id=?", (referral["referrer_id"],)).fetchone()
                     if not referrer_wallet:
                         raise ValueError("Referrer wallet missing; manual review required.")
-                    bonus = self._money(REFERRAL_REWARD_BDT)
                     bonus_debt_offset = min(bonus, self._money(referrer_wallet["chargeback_debt_bdt"]))
                     new_debt = self._money(referrer_wallet["chargeback_debt_bdt"]) - bonus_debt_offset
                     new_available = self._money(referrer_wallet["available_bdt"]) + bonus - bonus_debt_offset
                     new_earned = self._money(referrer_wallet["total_earned_bdt"]) + bonus
                     c.execute("UPDATE wallets SET available_bdt=?, total_earned_bdt=?, chargeback_debt_bdt=? WHERE user_id=?", (str(new_available), str(new_earned), str(new_debt), referral["referrer_id"]))
-                    c.execute("INSERT INTO ledger(user_id,entry_type,amount_bdt,note,idempotency_key) VALUES(?,?,?,?,?)", (referral["referrer_id"], "referral_reward", str(bonus), f"Qualified referral {d['user_id']}", f"referral-bonus:{d['user_id']}"))
+                    c.execute("INSERT INTO ledger(user_id,entry_type,amount_bdt,note,idempotency_key) VALUES(?,?,?,?,?)", (referral["referrer_id"], "referral_reward", str(bonus), f"Referral purchase by {d['user_id']} (${purchase_usd})", f"referral-bonus:{referral['id']}:{d['gpa_order_id']}"))
                     if bonus_debt_offset:
-                        c.execute("INSERT INTO ledger(user_id,entry_type,amount_bdt,note,idempotency_key) VALUES(?,?,?,?,?)", (referral["referrer_id"], "chargeback_offset", str(-bonus_debt_offset), "Referral reward applied to refund/chargeback adjustment", f"referral-offset:{d['user_id']}"))
-                    c.execute("UPDATE referrals SET status='qualified', reward_bdt=?, qualified_at=CURRENT_TIMESTAMP WHERE id=?", (str(bonus), referral["id"]))
-                    referral_reward = {"referrer_id": referral["referrer_id"], "referred_user_id": d["user_id"], "amount_bdt": bonus, "debt_offset_bdt": bonus_debt_offset}
+                        c.execute("INSERT INTO ledger(user_id,order_id,entry_type,amount_bdt,note,idempotency_key) VALUES(?,?,?,?,?,?)", (referral["referrer_id"], d["gpa_order_id"], "chargeback_offset", str(-bonus_debt_offset), "Referral reward applied to refund/chargeback adjustment", f"referral-offset:{referral['id']}:{d['gpa_order_id']}"))
+                    referral_reward = {"referrer_id": referral["referrer_id"], "referred_user_id": d["user_id"], "amount_bdt": bonus, "debt_offset_bdt": bonus_debt_offset, "purchase_usd": purchase_usd}
             c.commit()
             return {"reward_bdt": reward, "debt_offset_bdt": debt_offset, "available_bdt": available, "referral_reward": referral_reward}
 

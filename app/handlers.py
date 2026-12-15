@@ -296,15 +296,23 @@ def setup(db, settings, google, fx):
         await state.clear()
         is_new = db.ensure_user(message.from_user)
         referred = False
+        referrer_id = None
         if is_new and message.text:
             match = re.fullmatch(r"/start(?:@\w+)?\s+ref_(\d+)", message.text.strip())
             if match:
-                referred = db.add_referral(int(match.group(1)), message.from_user.id)
+                referrer_id = int(match.group(1))
+                referred = db.add_referral(referrer_id, message.from_user.id)
         if is_admin(message, settings):
             await message.answer("🛡️ <b>Welcome to the Admin Panel</b>\n\nUse the admin buttons below or open /admin for reseller, report, and withdrawal controls.", reply_markup=admin_menu())
         else:
-            referral_note = "\n\nYou joined through a referral. Your referrer qualifies for ৳10 after your verified Google Play charged totals reach $10 USD." if referred else ""
+            referral_note = "\n\nYou joined through a referral. Your referrer earns ৳1 for every $1 of your verified Google Play charged purchase." if referred else ""
             await message.answer("👋 <b>Welcome to Galaxy War Payment!</b>\n\nThis service verifies eligible Google Play purchase orders and manages rewards and withdrawal requests.\n\nChoose a section from the home screen below." + referral_note, reply_markup=main_menu())
+            if referred and referrer_id:
+                try:
+                    username = f"@{message.from_user.username}" if message.from_user.username else "(no username)"
+                    await message.bot.send_message(referrer_id, f"🔔 <b>NEW REFERRAL JOINED</b>\n\n👤 Name: {esc(message.from_user.full_name)}\n📱 Username: {esc(username)}\n🆔 Telegram ID: <code>{message.from_user.id}</code>\n\nThis user joined through your referral link. You will earn ৳1 for every $1 of their verified Google Play charged purchases.")
+                except Exception as exc:
+                    log_error("new referral notification", exc, referrer_id)
 
     @router.message(F.text == "🏠 Main Menu")
     @router.message(Command("home"))
@@ -326,11 +334,17 @@ def setup(db, settings, google, fx):
         me = await message.bot.get_me()
         link = f"https://t.me/{me.username}?start=ref_{message.from_user.id}"
         summary = db.referral_summary(message.from_user.id)
+        members = db.referral_members(message.from_user.id)
+        member_lines = []
+        for index, row in enumerate(members, 1):
+            name = esc(row["first_name"] or row["username"] or "Unknown user")
+            member_lines.append(f"{index}. {name} — <code>{row['referred_user_id']}</code>\n   Purchases: ${Decimal(str(row['qualified_usd'])):.2f} | Earned: {taka(row['reward_bdt'])} | Joined: {esc(row['created_at'])}")
         text = ("👥 <b>REFER & EARN</b>\n\n"
-                "Invite a new user with your personal link. When their verified Google Play charged totals reach $10 USD, you receive ৳10 once. Multiple verified orders count toward the threshold. This is based on the charged amount, not the bot's reward denomination.\n\n"
+                "Invite users with your personal link. You earn ৳1 for every $1 of each referred user's verified Google Play charged purchases. The amount is based on the charged purchase value, not the product reward basis.\n\n"
                 f"Your referral link:\n<code>{esc(link)}</code>\n\n"
                 f"Invited: {summary['total']}\nQualified: {summary['qualified']}\nPending: {summary['pending']}\nReferral rewards earned: {taka(summary['earned_bdt'])}")
-        await message.answer(text, reply_markup=home_only())
+        text += f"\nReferred purchase volume: ${Decimal(str(summary['qualified_usd'])):.2f}\n\n<b>YOUR REFERRED USERS</b>\n" + ("\n\n".join(member_lines) if member_lines else "No referred users yet.")
+        await send_long(message, text, reply_markup=home_only())
 
     @router.message(Command("help"))
     async def help_cmd(message: Message):
@@ -404,7 +418,7 @@ def setup(db, settings, google, fx):
         if referral_award:
             try:
                 offset_note = f" Your existing account adjustment absorbed {taka(referral_award['debt_offset_bdt'])}." if referral_award["debt_offset_bdt"] else ""
-                await message.bot.send_message(referral_award["referrer_id"], f"🎉 Your referral qualified! Your invited user's verified Google Play charged totals reached $10 USD. A ৳10 referral reward was added to your wallet.{offset_note}")
+                await message.bot.send_message(referral_award["referrer_id"], f"🎉 <b>REFERRAL REWARD ADDED</b>\n\nYour referred user completed a verified Google Play purchase of ${referral_award['purchase_usd']:.2f}.\nReferral reward: {taka(referral_award['amount_bdt'])}.{offset_note}\n\nUse /referrals to see your referred users and total earnings.")
             except Exception as exc:
                 log_error("referral reward notification", exc, referral_award["referrer_id"])
         try:

@@ -22,12 +22,12 @@ A Python 3.11+ Telegram bot for Google Play GPA Order verification and product-d
 - Duplicate GPA protection, order history, balance, statistics, profile, transaction history, and support.
 - Hierarchical home navigation: opening a section replaces the full home keyboard with only that section's submenu; `/home` returns to the home screen.
 - Professional English user-facing messages with safe HTML formatting.
-- Withdrawal methods currently implemented: bKash, Nagad, Rocket, CellFin, and AVAX wallet addresses. The bot does not currently offer USDT.
+- Withdrawal methods currently implemented: bKash, Nagad, Rocket, CellFin, and USDT wallet addresses across supported networks.
 - Withdrawal order: select a payment method first, enter the amount, then confirm a saved destination or enter a new one.
 - Atomic withdrawal locking and balance restoration on rejection.
 - Refund, cancellation, and chargeback reversal through `/reconcile <GPA order id>`.
-- Referral program: a new user must join through a personal link and accumulate $10 USD total in verified Google Play charged purchase amounts; the referrer then receives one ৳10 bonus. Multiple verified purchases count. Qualification uses actual charged totals converted to USD, not the product-denomination reward basis. Repeat referrals/self-referrals are blocked, and referral rewards first offset any existing debt.
-- Use **Refer & Earn** or `/referrals` to retrieve the personal invite link and view pending/qualified counts.
+- Referral program: a new user must join through a personal link. The referrer receives ৳1 for every $1 of the referred user's verified Google Play charged purchase amount. New referral joins notify the referrer immediately, and `/referrals` lists referred users, verified purchase volume, and earned rewards. Repeat referrals/self-referrals are blocked, and referral rewards first offset any existing debt.
+- Use **Refer & Earn** or `/referrals` to retrieve the personal invite link and view referred users, purchase volume, and rewards.
 
 ## Admin workflow
 
@@ -71,6 +71,6 @@ The Telegram support link and payment methods should be reviewed by the operator
 
 The admin can change the global future-order rate with `/setrate <bdt>`, create reseller accounts through the private admin flow, deactivate them with `/reseller_delete`, and adjust individual reseller rates with `/reseller_rate`. Resellers authenticate with their own phone and a password of at least 12 characters, receive their assigned rate on future Google Play orders, and have a minimum withdrawal of ৳1,000. Existing credited rewards are never recalculated. Do not use a password in a slash-command argument.
 
-Users and resellers may save their own payment destinations from the bot. Supported methods in the current code are bKash, Nagad, Rocket, CellFin, and AVAX. During withdrawal, a saved destination can be accepted or replaced for that request.
+Users and resellers may save their own payment destinations from the bot. Supported methods in the current code are bKash, Nagad, Rocket, CellFin, and USDT networks including Tron, Ethereum, BNB Smart Chain, Avalanche C-Chain, Solana, Polygon, Arbitrum One, Optimism, TON, Celo, and Kava. During withdrawal, a saved destination can be accepted or replaced for that request.
 
 `/report`, `/report 7`, and `/report 30` show verified USD work, BDT rewards, requested/paid/rejected/pending withdrawals, verified orders, active users, and a top-user leaderboard for the selected period.

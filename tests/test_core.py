@@ -53,7 +53,7 @@ def test_credit_and_duplicate_are_atomic(db):
     assert Decimal(db.wallet(123)["available_bdt"]) == Decimal("700.00")
 
 
-def test_referral_awards_once_after_cumulative_ten_usd_purchase(db):
+def test_referral_awards_one_bdt_per_verified_usd(db):
     new_user = SimpleNamespace(id=456, username="referred", first_name="Friend")
     assert db.ensure_user(new_user) is True
     assert db.ensure_user(new_user) is False
@@ -63,24 +63,27 @@ def test_referral_awards_once_after_cumulative_ten_usd_purchase(db):
 
     first = payload("GPA.456-1", reward="420.00", usd="10.00", purchase_usd="6.00")
     first["user_id"] = 456
-    assert db.credit_order(first)["referral_reward"] is None
-    assert db.referral_summary(123)["pending"] == 1
+    first_reward = db.credit_order(first)["referral_reward"]
+    assert first_reward["amount_bdt"] == Decimal("6.00")
+    assert Decimal(db.wallet(123)["available_bdt"]) == Decimal("6.00")
 
     second = payload("GPA.456-2", reward="280.00", usd="10.00", purchase_usd="4.00")
     second["user_id"] = 456
     reward = db.credit_order(second)["referral_reward"]
     assert reward["referrer_id"] == 123
-    assert reward["amount_bdt"] == Decimal("10.00")
+    assert reward["amount_bdt"] == Decimal("4.00")
     assert Decimal(db.wallet(123)["available_bdt"]) == Decimal("10.00")
     summary = db.referral_summary(123)
     assert summary["total"] == 1
     assert summary["qualified"] == 1
     assert summary["pending"] == 0
+    assert Decimal(str(summary["earned_bdt"])) == Decimal("10.00")
+    assert len(db.referral_members(123)) == 1
 
     third = payload("GPA.456-3", reward="70.00", usd="1.00", purchase_usd="1.00")
     third["user_id"] = 456
-    assert db.credit_order(third)["referral_reward"] is None
-    assert Decimal(db.wallet(123)["available_bdt"]) == Decimal("10.00")
+    assert db.credit_order(third)["referral_reward"]["amount_bdt"] == Decimal("1.00")
+    assert Decimal(db.wallet(123)["available_bdt"]) == Decimal("11.00")
 
 
 def test_referral_reward_offsets_referrer_debt(db):
